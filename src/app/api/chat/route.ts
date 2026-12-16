@@ -49,7 +49,8 @@ function buildUpstream(settings?: Settings) {
   };
 }
 
-const FREE_MODELS = ["openai", "mistral", "qwen-coder", "llama", "deepseek", "gemini", "grok"];
+// Classic free endpoint supports the "openai" family reliably for anonymous use.
+const FREE_MODELS = ["openai", "openai-fast"];
 
 function sseFromText(text: string) {
   const encoder = new TextEncoder();
@@ -176,8 +177,8 @@ export async function POST(req: NextRequest) {
         }
         lastStatus = res.status;
         lastErrText = await res.text().catch(() => "");
-        // For rate limit/auth/payment errors, try next model; for 5xx also try next.
-        if (![400, 401, 402, 403, 429, 500, 502, 503, 504].includes(res.status)) {
+        // For rate limit/auth/payment/model-not-found errors, try next model; for 5xx also try next.
+        if (![400, 401, 402, 403, 404, 429, 500, 502, 503, 504].includes(res.status)) {
           break;
         }
       } catch (e: unknown) {

@@ -657,18 +657,11 @@ export default function Home() {
                     onChange={(e) => setSettings({ ...settings, model: e.target.value })}
                     style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14, outline: "none" }}
                   >
-                    <option value="openai">openai (default, fast)</option>
-                    <option value="openai-large">openai-large (stronger)</option>
-                    <option value="claude">claude</option>
-                    <option value="gemini">gemini</option>
-                    <option value="deepseek">deepseek</option>
-                    <option value="grok">grok</option>
-                    <option value="mistral">mistral</option>
-                    <option value="qwen-coder">qwen-coder</option>
-                    <option value="llama">llama</option>
+                    <option value="openai">openai (free, default)</option>
+                    <option value="openai-fast">openai-fast (free)</option>
                   </select>
                   <div style={{ fontSize: 12, color: "#7f8794", marginTop: 8, lineHeight: 1.6 }}>
-                    Free tier via Pollinations. Availability may vary by model/load. For guaranteed capacity, use a custom provider key.
+                    Free no-key mode uses Pollinations classic free models (rate-limited). For full model choice and uninterrupted runs, switch to Custom provider and add a free Groq/OpenRouter/Gemini key.
                   </div>
                 </label>
               )}
