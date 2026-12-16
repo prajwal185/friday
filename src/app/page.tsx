@@ -1,101 +1,645 @@
-import Image from "next/image";
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+type Role = "user" | "assistant";
+type Message = { id: string; role: Role; content: string };
+type Chat = { id: string; title: string; messages: Message[]; createdAt: number; updatedAt: number };
+type Settings = {
+  provider: "pollinations" | "custom";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+};
+
+const DEFAULT_SETTINGS: Settings = {
+  provider: "pollinations",
+  baseUrl: "",
+  apiKey: "",
+  model: "openai",
+};
+
+const QUICK_PROMPTS = [
+  { label: "Build a profitable niche", prompt: "Build a profitable niche business for me. Pick a specific niche with real demand, define the target customer, offer, pricing, MVP, acquisition channels, and a 7-day launch plan with exact actions." },
+  { label: "30-day growth plan", prompt: "Create a 30-day growth plan for my business. Include goals, weekly priorities, channels, content/output targets, KPIs, and a daily execution rhythm." },
+  { label: "Sales page copy", prompt: "Write a high-converting sales page for my offer. Ask me nothing — make smart assumptions for a B2B digital service, then deliver the full copy with headline, subhead, benefits, proof placeholders, offer stack, FAQ, and CTA." },
+  { label: "Competitor breakdown", prompt: "Do a competitor analysis framework for a new AI SaaS product. Give me a practical matrix, what to look for, how to find gaps, and a positioning recommendation." },
+  { label: "Cold outreach sequence", prompt: "Write a 5-message cold outreach sequence (email + LinkedIn) to sell an AI automation service to small businesses. Make it personal, direct, and non-spammy." },
+  { label: "Weekly CEO brief", prompt: "Act as my chief of staff. Build a weekly CEO brief template and fill it with an example for a solo founder building an AI product. Include priorities, risks, metrics, and decisions." },
+];
+
+function uid() {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+}
+
+function loadChats(): Chat[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("sovereign.chats");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+function saveChats(chats: Chat[]) {
+  localStorage.setItem("sovereign.chats", JSON.stringify(chats.slice(0, 40)));
+}
+function loadSettings(): Settings {
+  if (typeof window === "undefined") return DEFAULT_SETTINGS;
+  try {
+    const raw = localStorage.getItem("sovereign.settings");
+    if (!raw) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+function saveSettings(s: Settings) {
+  localStorage.setItem("sovereign.settings", JSON.stringify(s));
+}
+
+function chatTitle(messages: Message[]) {
+  const first = messages.find((m) => m.role === "user")?.content || "New command";
+  return first.length > 42 ? first.slice(0, 42).trim() + "…" : first;
+}
 
 export default function Home() {
-  return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [error, setError] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+  // hydrate
+  useEffect(() => {
+    const c = loadChats();
+    const s = loadSettings();
+    setChats(c);
+    setSettings(s);
+    setActiveId(c[0]?.id || null);
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (mounted) saveChats(chats);
+  }, [chats, mounted]);
+  useEffect(() => {
+    if (mounted) saveSettings(settings);
+  }, [settings, mounted]);
+
+  const activeChat = useMemo(() => chats.find((c) => c.id === activeId) || null, [chats, activeId]);
+  const messages = activeChat?.messages || [];
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth" });
+  }, [messages.length, streaming, activeId]);
+
+  const newChat = useCallback(() => {
+    const c: Chat = { id: uid(), title: "New command", messages: [], createdAt: Date.now(), updatedAt: Date.now() };
+    setChats((prev) => [c, ...prev]);
+    setActiveId(c.id);
+    setSidebarOpen(false);
+    setError(null);
+    setTimeout(() => textareaRef.current?.focus(), 50);
+  }, []);
+
+  const deleteChat = useCallback((id: string) => {
+    setChats((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      setActiveId((cur) => (cur === id ? next[0]?.id || null : cur));
+      return next;
+    });
+  }, []);
+
+  const updateMessages = useCallback((chatId: string, updater: (msgs: Message[]) => Message[]) => {
+    setChats((prev) =>
+      prev.map((c) => {
+        if (c.id !== chatId) return c;
+        const nextMsgs = updater(c.messages);
+        return { ...c, messages: nextMsgs, title: chatTitle(nextMsgs), updatedAt: Date.now() };
+      })
+    );
+  }, []);
+
+  const send = useCallback(
+    async (text?: string) => {
+      const content = (text ?? input).trim();
+      if (!content || streaming) return;
+      setError(null);
+      setInput("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+
+      let chatId = activeId;
+      if (!chatId) {
+        const c: Chat = { id: uid(), title: "New command", messages: [], createdAt: Date.now(), updatedAt: Date.now() };
+        setChats((prev) => [c, ...prev]);
+        setActiveId(c.id);
+        chatId = c.id;
+      }
+
+      const userMsg: Message = { id: uid(), role: "user", content };
+      const asstMsg: Message = { id: uid(), role: "assistant", content: "" };
+
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatId) return c;
+          const nextMsgs = [...c.messages, userMsg, asstMsg];
+          return { ...c, messages: nextMsgs, title: chatTitle(nextMsgs), updatedAt: Date.now() };
+        })
+      );
+
+      setStreaming(true);
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        const history = (chats.find((c) => c.id === chatId)?.messages || []).concat(userMsg).map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history, settings }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.detail || err?.error || `Request failed (${res.status})`);
+        }
+
+        const reader = res.body?.getReader();
+        if (!reader) throw new Error("No response stream");
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith("data:")) continue;
+            const data = trimmed.slice(5).trim();
+            if (data === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(data);
+              const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? "";
+              if (delta) {
+                updateMessages(chatId!, (msgs) =>
+                  msgs.map((m) => (m.id === asstMsg.id ? { ...m, content: m.content + delta } : m))
+                );
+              }
+            } catch {
+              // ignore partial json
+            }
+          }
+        }
+      } catch (e: unknown) {
+        if ((e as Error).name === "AbortError") {
+          // stopped by user
+        } else {
+          const msg = e instanceof Error ? e.message : "Something went wrong";
+          setError(msg);
+          updateMessages(chatId!, (msgs) =>
+            msgs.map((m) =>
+              m.id === asstMsg.id && !m.content
+                ? { ...m, content: `⚠️ ${msg}\n\nTip: open **Settings** to plug in your own free API key (Groq / OpenRouter / Gemini) for more power.` }
+                : m
+            )
+          );
+        }
+      } finally {
+        setStreaming(false);
+        abortRef.current = null;
+      }
+    },
+    [input, streaming, activeId, chats, settings, updateMessages]
+  );
+
+  const stop = () => {
+    abortRef.current?.abort();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const onInput = (v: string) => {
+    setInput(v);
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = Math.min(el.scrollHeight, 220) + "px";
+    }
+  };
+
+  const copyMsg = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); } catch { /* noop */ }
+  };
+
+  const activeModelLabel = settings.provider === "custom"
+    ? (settings.model || "custom model")
+    : `pollinations / ${settings.model || "openai"}`;
+
+  return (
+    <div style={{ height: "100dvh", display: "flex", background: "var(--ink)", color: "var(--paper)", overflow: "hidden" }}>
+      {/* Mobile overlay */}
+      {sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 30 }} className="mobile-overlay" />
+      )}
+
+      {/* Sidebar */}
+      <aside
+        className="sidebar"
+        style={{
+          width: 290,
+          minWidth: 290,
+          background: "#0d0f14",
+          borderRight: "1px solid var(--line)",
+          display: "flex",
+          flexDirection: "column",
+          padding: "18px 14px 14px",
+          gap: 14,
+          zIndex: 40,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "4px 4px 6px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ width: 34, height: 34, borderRadius: 10, background: "var(--lime)", display: "flex", alignItems: "center", justifyContent: "center", color: "#0a0b0d", fontWeight: 800, fontSize: 18, letterSpacing: "-0.03em" }}>S</div>
+            <div>
+              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.1 }}>Sovereign</div>
+              <div className="mono" style={{ fontSize: 10, color: "var(--muted)", letterSpacing: "0.08em", marginTop: 3, textTransform: "uppercase" }}>AI Command Center</div>
+            </div>
+          </div>
+          <button className="mobile-close" onClick={() => setSidebarOpen(false)} style={{ display: "none", color: "var(--muted)", padding: 6, fontSize: 20, lineHeight: 1 }} aria-label="Close menu">×</button>
+        </div>
+
+        <button
+          onClick={newChat}
+          style={{
+            display: "flex", alignItems: "center", gap: 10, padding: "12px 14px",
+            background: "var(--lime)", color: "#0a0b0d", borderRadius: 10, fontWeight: 600, fontSize: 14,
+            transition: "transform 0.08s ease, background 0.15s",
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.background = "var(--lime-2)")}
+          onMouseLeave={(e) => (e.currentTarget.style.background = "var(--lime)")}
+        >
+          <span style={{ fontSize: 18, lineHeight: 1, fontWeight: 400 }}>+</span>
+          <span>New command</span>
+        </button>
+
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", margin: "0 -4px", padding: "0 4px" }}>
+          <div className="mono" style={{ fontSize: 10, color: "#6e7683", letterSpacing: "0.1em", textTransform: "uppercase", padding: "6px 8px", marginBottom: 4 }}>Commands</div>
+          {chats.length === 0 && (
+            <div style={{ padding: "14px 10px", color: "#6e7683", fontSize: 13, lineHeight: 1.6 }}>
+              No commands yet. Start one or pick a quick action below.
+            </div>
+          )}
+          {chats.map((c) => (
+            <div
+              key={c.id}
+              onClick={() => { setActiveId(c.id); setSidebarOpen(false); }}
+              style={{
+                display: "flex", alignItems: "center", gap: 8, padding: "10px 10px",
+                borderRadius: 8, cursor: "pointer", marginBottom: 2,
+                background: c.id === activeId ? "var(--ink-3)" : "transparent",
+                border: c.id === activeId ? "1px solid var(--line)" : "1px solid transparent",
+              }}
+            >
+              <span style={{ flex: 1, fontSize: 13, color: c.id === activeId ? "var(--paper)" : "#b5bcc8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {c.title}
+              </span>
+              <button
+                onClick={(e) => { e.stopPropagation(); deleteChat(c.id); }}
+                title="Delete"
+                style={{ color: "#6e7683", fontSize: 16, lineHeight: 1, padding: "2px 4px", flexShrink: 0 }}
+                onMouseEnter={(e) => (e.currentTarget.style.color = "#ff6a5a")}
+                onMouseLeave={(e) => (e.currentTarget.style.color = "#6e7683")}
+              >×</button>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+          <button
+            onClick={() => { setSettingsOpen(true); setSidebarOpen(false); }}
+            style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 10px", borderRadius: 8, color: "#c3c9d4", fontSize: 13, textAlign: "left" }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--ink-3)")}
+            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
           >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.55V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.53 15a1.7 1.7 0 0 0-1.55-1.04H2.9a2 2 0 0 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 8.9 4.49a1.7 1.7 0 0 0 1.04-1.55V2.86a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 1.04 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87c.2.44.62.75 1.1.81h.09a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.04Z"/></svg>
+            <span>Settings</span>
+            <span className="mono" style={{ marginLeft: "auto", fontSize: 10, color: "#7f8794" }}>{settings.provider === "custom" ? "CUSTOM" : "FREE"}</span>
+          </button>
+          <div className="mono" style={{ fontSize: 10, color: "#656d79", padding: "6px 10px", lineHeight: 1.6 }}>
+            Powered by free AI. Plug in your own key for unlimited power.
+          </div>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", position: "relative" }}>
+        {/* Header */}
+        <header style={{ height: 60, minHeight: 60, borderBottom: "1px solid var(--line)", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 18px", gap: 12, background: "rgba(10,11,13,0.85)", backdropFilter: "blur(10px)", position: "sticky", top: 0, zIndex: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <button className="mobile-menu" onClick={() => setSidebarOpen(true)} style={{ display: "none", color: "var(--muted)", padding: "6px 2px" }} aria-label="Open menu">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            </button>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {activeChat?.title || "New command"}
+              </div>
+              <div className="mono" style={{ fontSize: 10, color: "#7e8693", marginTop: 2, letterSpacing: "0.04em" }}>
+                {activeModelLabel}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "6px 10px", borderRadius: 999, border: "1px solid #27301a", background: "rgba(184,240,60,0.06)" }}>
+              <span style={{ width: 7, height: 7, borderRadius: 99, background: "var(--lime)", boxShadow: "0 0 0 3px rgba(184,240,60,0.12)" }} />
+              <span className="mono" style={{ fontSize: 10, color: "#cfe57a", letterSpacing: "0.05em", textTransform: "uppercase" }}>Online</span>
+            </div>
+          </div>
+        </header>
+
+        {/* Messages */}
+        <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "28px 20px 10px" }}>
+          <div style={{ maxWidth: 860, margin: "0 auto" }}>
+            {messages.length === 0 ? (
+              <div className="fade-up" style={{ padding: "40px 0 20px" }}>
+                <div className="mono" style={{ fontSize: 11, color: "var(--lime)", letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 18 }}>
+                  Ready when you are
+                </div>
+                <h1 style={{ fontSize: "clamp(30px, 5vw, 54px)", lineHeight: 1.06, fontWeight: 700, letterSpacing: "-0.035em", margin: "0 0 16px", maxWidth: 780 }}>
+                  Command the outcome.
+                  <span style={{ color: "#8a919d" }}> I&apos;ll handle the work.</span>
+                </h1>
+                <p style={{ fontSize: 16, lineHeight: 1.75, color: "#aeb6c2", maxWidth: 680, margin: "0 0 28px" }}>
+                  Strategy, business plans, copy, code, analysis, execution. Give a goal — get a finished, actionable result. No fluff.
+                </p>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
+                  {QUICK_PROMPTS.map((q) => (
+                    <button
+                      key={q.label}
+                      onClick={() => send(q.prompt)}
+                      style={{
+                        textAlign: "left", padding: "16px 16px", background: "var(--ink-2)",
+                        border: "1px solid var(--line)", borderRadius: 12, color: "#d8dce3",
+                        fontSize: 14, lineHeight: 1.5, transition: "all 0.15s ease",
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.borderColor = "#4a5a2a"; e.currentTarget.style.background = "#171b16"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--line)"; e.currentTarget.style.background = "var(--ink-2)"; }}
+                    >
+                      <span style={{ display: "block", color: "var(--lime)", fontSize: 11, marginBottom: 6, fontFamily: "var(--font-mono), monospace", letterSpacing: "0.04em" }}>→</span>
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 22, paddingBottom: 10 }}>
+                {messages.map((m) => (
+                  <div key={m.id} className="fade-up" style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+                    <div style={{
+                      width: 30, height: 30, minWidth: 30, borderRadius: 8,
+                      background: m.role === "user" ? "#2a2f3a" : "var(--lime)",
+                      color: m.role === "user" ? "#d5d9e1" : "#0a0b0d",
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      fontSize: 12, fontWeight: 700, marginTop: 2,
+                    }}>
+                      {m.role === "user" ? "U" : "S"}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: m.role === "user" ? "#dfe2e8" : "var(--paper)" }}>
+                          {m.role === "user" ? "You" : "Sovereign"}
+                        </span>
+                        {m.role === "assistant" && m.content && (
+                          <button onClick={() => copyMsg(m.content)} className="mono" style={{ fontSize: 10, color: "#6f7783", padding: "2px 0" }} title="Copy">
+                            copy
+                          </button>
+                        )}
+                      </div>
+                      <div className="prose-msg" style={{ color: "#dfe3ea" }}>
+                        {m.role === "assistant" ? (
+                          m.content ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
+                          : <span style={{ display: "inline-flex", gap: 6, alignItems: "center", color: "#8a919d" }}>
+                              <span style={{ width: 6, height: 6, background: "var(--lime)", borderRadius: 99, animation: "pulse 1s infinite" }} />
+                              <span style={{ width: 6, height: 6, background: "var(--lime)", borderRadius: 99, animation: "pulse 1s infinite 0.2s" }} />
+                              <span style={{ width: 6, height: 6, background: "var(--lime)", borderRadius: 99, animation: "pulse 1s infinite 0.4s" }} />
+                            </span>
+                        ) : (
+                          <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <div ref={bottomRef} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Error */}
+        {error && (
+          <div style={{ maxWidth: 860, margin: "0 auto", width: "100%", padding: "0 20px" }}>
+            <div style={{ background: "rgba(255,106,90,0.08)", border: "1px solid rgba(255,106,90,0.25)", color: "#ffb0a7", padding: "10px 14px", borderRadius: 10, fontSize: 13, marginBottom: 8 }}>
+              {error}
+            </div>
+          </div>
+        )}
+
+        {/* Composer */}
+        <div style={{ padding: "10px 20px 22px" }}>
+          <div style={{ maxWidth: 860, margin: "0 auto" }}>
+            <div style={{
+              background: "var(--ink-2)", border: "1px solid var(--line-2)", borderRadius: 16,
+              padding: "12px 12px 10px", boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
+            }}>
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => onInput(e.target.value)}
+                onKeyDown={onKeyDown}
+                placeholder="Give a command… (e.g. 'Build a profitable niche business for me')"
+                rows={1}
+                style={{
+                  width: "100%", resize: "none", padding: "6px 6px 8px",
+                  fontSize: 15, lineHeight: 1.6, color: "var(--paper)",
+                  minHeight: 44, maxHeight: 220,
+                }}
+              />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, paddingTop: 6 }}>
+                <div className="mono" style={{ fontSize: 10, color: "#6f7783", paddingLeft: 6, letterSpacing: "0.02em" }}>
+                  Enter to send · Shift+Enter for new line
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {streaming ? (
+                    <button
+                      onClick={stop}
+                      style={{ padding: "10px 16px", borderRadius: 10, background: "#2a1a19", color: "#ff9a90", border: "1px solid #5a2f2b", fontSize: 13, fontWeight: 600 }}
+                    >Stop</button>
+                  ) : (
+                    <button
+                      onClick={() => send()}
+                      disabled={!input.trim()}
+                      style={{
+                        padding: "10px 18px", borderRadius: 10,
+                        background: input.trim() ? "var(--lime)" : "#2a2f28",
+                        color: input.trim() ? "#0a0b0d" : "#6a7262",
+                        fontSize: 13, fontWeight: 700, transition: "all 0.15s ease",
+                        cursor: input.trim() ? "pointer" : "default",
+                      }}
+                    >Execute</button>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="mono" style={{ textAlign: "center", fontSize: 10, color: "#5f6672", marginTop: 10, letterSpacing: "0.02em" }}>
+              Sovereign AI can make mistakes. Verify important decisions.
+            </div>
+          </div>
         </div>
       </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+
+      {/* Settings modal */}
+      {settingsOpen && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 60, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }} onClick={() => setSettingsOpen(false)}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: "min(620px, 100%)", background: "#12141a", border: "1px solid var(--line-2)", borderRadius: 18, padding: "22px 22px 18px", boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}>
+            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, marginBottom: 18 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em" }}>Settings</h2>
+                <p style={{ margin: "6px 0 0", fontSize: 13, color: "#9aa2af", lineHeight: 1.6 }}>
+                  Default runs on free AI (no key). Plug in any OpenAI-compatible provider for more power.
+                </p>
+              </div>
+              <button onClick={() => setSettingsOpen(false)} style={{ color: "#8a919d", fontSize: 22, lineHeight: 1, padding: 4 }}>×</button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <label style={{ display: "block" }}>
+                <div className="mono" style={{ fontSize: 11, color: "#aab2be", marginBottom: 6, letterSpacing: "0.04em" }}>PROVIDER</div>
+                <select
+                  value={settings.provider}
+                  onChange={(e) => setSettings({ ...settings, provider: e.target.value as Settings["provider"] })}
+                  style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14, outline: "none" }}
+                >
+                  <option value="pollinations">Pollinations (Free, no key needed)</option>
+                  <option value="custom">Custom OpenAI-compatible API</option>
+                </select>
+              </label>
+
+              {settings.provider === "pollinations" && (
+                <label style={{ display: "block" }}>
+                  <div className="mono" style={{ fontSize: 11, color: "#aab2be", marginBottom: 6, letterSpacing: "0.04em" }}>MODEL</div>
+                  <select
+                    value={settings.model}
+                    onChange={(e) => setSettings({ ...settings, model: e.target.value })}
+                    style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14, outline: "none" }}
+                  >
+                    <option value="openai">openai (default, fast)</option>
+                    <option value="openai-large">openai-large (stronger)</option>
+                    <option value="claude">claude</option>
+                    <option value="gemini">gemini</option>
+                    <option value="deepseek">deepseek</option>
+                    <option value="grok">grok</option>
+                    <option value="mistral">mistral</option>
+                    <option value="qwen-coder">qwen-coder</option>
+                    <option value="llama">llama</option>
+                  </select>
+                  <div style={{ fontSize: 12, color: "#7f8794", marginTop: 8, lineHeight: 1.6 }}>
+                    Free tier via Pollinations. Availability may vary by model/load. For guaranteed capacity, use a custom provider key.
+                  </div>
+                </label>
+              )}
+
+              {settings.provider === "custom" && (
+                <>
+                  <label style={{ display: "block" }}>
+                    <div className="mono" style={{ fontSize: 11, color: "#aab2be", marginBottom: 6, letterSpacing: "0.04em" }}>BASE URL</div>
+                    <input
+                      value={settings.baseUrl}
+                      onChange={(e) => setSettings({ ...settings, baseUrl: e.target.value })}
+                      placeholder="https://api.groq.com/openai/v1"
+                      style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14 }}
+                    />
+                    <div style={{ fontSize: 12, color: "#7f8794", marginTop: 6, lineHeight: 1.6 }}>
+                      Examples: Groq <span className="mono">https://api.groq.com/openai/v1</span> · OpenRouter <span className="mono">https://openrouter.ai/api/v1</span> · Gemini OpenAI <span className="mono">https://generativelanguage.googleapis.com/v1beta/openai</span>
+                    </div>
+                  </label>
+                  <label style={{ display: "block" }}>
+                    <div className="mono" style={{ fontSize: 11, color: "#aab2be", marginBottom: 6, letterSpacing: "0.04em" }}>API KEY</div>
+                    <input
+                      value={settings.apiKey}
+                      onChange={(e) => setSettings({ ...settings, apiKey: e.target.value })}
+                      placeholder="sk-..."
+                      type="password"
+                      style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14 }}
+                    />
+                  </label>
+                  <label style={{ display: "block" }}>
+                    <div className="mono" style={{ fontSize: 11, color: "#aab2be", marginBottom: 6, letterSpacing: "0.04em" }}>MODEL</div>
+                    <input
+                      value={settings.model}
+                      onChange={(e) => setSettings({ ...settings, model: e.target.value })}
+                      placeholder="llama-3.3-70b-versatile"
+                      style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14 }}
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+              <button
+                onClick={() => { setSettings(DEFAULT_SETTINGS); }}
+                style={{ color: "#8a919d", fontSize: 13, padding: "8px 0" }}
+              >Reset to free default</button>
+              <button
+                onClick={() => setSettingsOpen(false)}
+                style={{ padding: "11px 18px", borderRadius: 10, background: "var(--lime)", color: "#0a0b0d", fontWeight: 700, fontSize: 14 }}
+              >Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <style>{`
+        @media (max-width: 860px) {
+          .sidebar {
+            position: fixed !important;
+            top: 0; left: 0; bottom: 0;
+            transform: translateX(${sidebarOpen ? "0" : "-105%"});
+            transition: transform 0.2s ease;
+            box-shadow: ${sidebarOpen ? "12px 0 40px rgba(0,0,0,0.45)" : "none"};
+          }
+          .mobile-menu { display: inline-flex !important; }
+          .mobile-close { display: inline-block !important; }
+        }
+        @media (min-width: 861px) {
+          .mobile-overlay { display: none; }
+        }
+      `}</style>
     </div>
   );
 }
