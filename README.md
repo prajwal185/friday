@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Sovereign AI — Command Center
 
-## Getting Started
+A powerful AI command-center chat app built with Next.js. It ships with a free no-key AI backend (Pollinations) and supports any OpenAI-compatible provider (Groq, OpenRouter, Gemini, etc.) via Settings.
 
-First, run the development server:
+## Features
+- Action-oriented AI command center for business, strategy, copy, code, and analysis
+- Free default AI (no API key required)
+- Plug in any OpenAI-compatible API key/model in Settings
+- Streaming-style chat UI with markdown rendering
+- Conversation history (local, browser storage)
+- Quick command prompts
+- Ready for Vercel deployment
 
+## Run locally
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```
+Open http://localhost:3000
+
+## Deploy
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fprajwal185%2Fsovereign-ai-command-center&project-name=sovereign-ai-command-center&repository-name=sovereign-ai-command-center)
+
+Or:
+```bash
+npm run build
+npx vercel deploy --prod
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Configure a stronger free key (optional)
+Open **Settings** in the app and switch provider to **Custom OpenAI-compatible API**.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Examples:
+- **Groq**: base URL `https://api.groq.com/openai/v1`, model `llama-3.3-70b-versatile`, your Groq key
+- **OpenRouter**: base URL `https://openrouter.ai/api/v1`, model `meta-llama/llama-3.3-70b-instruct:free`, your OpenRouter key
+- **Gemini (OpenAI compat)**: base URL `https://generativelanguage.googleapis.com/v1beta/openai`, model `gemini-2.0-flash`, your Gemini key
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Notes
+- The default free backend is rate-limited by the provider. For heavy use, add your own key in Settings.
+- No secrets are stored in the repo.
