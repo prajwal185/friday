@@ -1,4 +1,4 @@
-# Sovereign AI — Command Center
+# Asterline â€” Command Center
 
 A powerful AI command-center chat app built with Next.js. It ships with a free no-key AI backend (Pollinations) and supports any OpenAI-compatible provider (Groq, OpenRouter, Gemini, etc.) via Settings.
 
@@ -19,7 +19,7 @@ npm run dev
 Open http://localhost:3000
 
 ## Deploy
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fprajwal185%2Fsovereign-ai-command-center&project-name=sovereign-ai-command-center&repository-name=sovereign-ai-command-center)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fprajwal185%2Fsovereign-ai-command-center&project-name=asterline&repository-name=asterline)
 
 Or:
 ```bash
@@ -38,3 +38,5 @@ Examples:
 ## Notes
 - The default free backend is rate-limited by the provider. For heavy use, add your own key in Settings.
 - No secrets are stored in the repo.
+
+

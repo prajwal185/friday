@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS: Settings = {
 const QUICK_PROMPTS = [
   { label: "Build a profitable niche", prompt: "Build a profitable niche business for me. Pick a specific niche with real demand, define the target customer, offer, pricing, MVP, acquisition channels, and a 7-day launch plan with exact actions." },
   { label: "30-day growth plan", prompt: "Create a 30-day growth plan for my business. Include goals, weekly priorities, channels, content/output targets, KPIs, and a daily execution rhythm." },
-  { label: "Sales page copy", prompt: "Write a high-converting sales page for my offer. Ask me nothing — make smart assumptions for a B2B digital service, then deliver the full copy with headline, subhead, benefits, proof placeholders, offer stack, FAQ, and CTA." },
+  { label: "Sales page copy", prompt: "Write a high-converting sales page for my offer. Ask me nothing â€” make smart assumptions for a B2B digital service, then deliver the full copy with headline, subhead, benefits, proof placeholders, offer stack, FAQ, and CTA." },
   { label: "Competitor breakdown", prompt: "Do a competitor analysis framework for a new AI SaaS product. Give me a practical matrix, what to look for, how to find gaps, and a positioning recommendation." },
   { label: "Cold outreach sequence", prompt: "Write a 5-message cold outreach sequence (email + LinkedIn) to sell an AI automation service to small businesses. Make it personal, direct, and non-spammy." },
   { label: "Weekly CEO brief", prompt: "Act as my chief of staff. Build a weekly CEO brief template and fill it with an example for a solo founder building an AI product. Include priorities, risks, metrics, and decisions." },
@@ -37,7 +37,7 @@ function uid() {
 function loadChats(): Chat[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem("sovereign.chats");
+    const raw = localStorage.getItem("Asterline.chats");
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -46,12 +46,12 @@ function loadChats(): Chat[] {
   }
 }
 function saveChats(chats: Chat[]) {
-  localStorage.setItem("sovereign.chats", JSON.stringify(chats.slice(0, 40)));
+  localStorage.setItem("Asterline.chats", JSON.stringify(chats.slice(0, 40)));
 }
 function loadSettings(): Settings {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
   try {
-    const raw = localStorage.getItem("sovereign.settings");
+    const raw = localStorage.getItem("Asterline.settings");
     if (!raw) return DEFAULT_SETTINGS;
     return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch {
@@ -59,12 +59,12 @@ function loadSettings(): Settings {
   }
 }
 function saveSettings(s: Settings) {
-  localStorage.setItem("sovereign.settings", JSON.stringify(s));
+  localStorage.setItem("Asterline.settings", JSON.stringify(s));
 }
 
 function chatTitle(messages: Message[]) {
   const first = messages.find((m) => m.role === "user")?.content || "New command";
-  return first.length > 42 ? first.slice(0, 42).trim() + "…" : first;
+  return first.length > 42 ? first.slice(0, 42).trim() + "â€¦" : first;
 }
 
 export default function Home() {
@@ -188,7 +188,7 @@ export default function Home() {
         const detail = String(err?.detail || "");
         const waitMatch = detail.match(/(\d+)\s*s/);
         const waitSec = Math.min(60, Math.max(5, waitMatch ? parseInt(waitMatch[1], 10) : 15 * retries));
-        setError(`Free AI cooling down — retrying in ${waitSec}s (step continues automatically)...`);
+        setError(`Free AI cooling down â€” retrying in ${waitSec}s (step continues automatically)...`);
         await new Promise((r) => setTimeout(r, waitSec * 1000));
         setError(null);
         if (!autoRunRef.current) break;
@@ -250,7 +250,7 @@ export default function Home() {
               ...c,
               messages: c.messages.map((m) =>
                 m.id === asstMsg.id && !m.content
-                  ? { ...m, content: `⚠️ ${msg}\n\nTip: open **Settings** and plug in a free API key (Groq / OpenRouter / Gemini) for uninterrupted, no-limit runs.` }
+                  ? { ...m, content: `âš ï¸ ${msg}\n\nTip: open **Settings** and plug in a free API key (Groq / OpenRouter / Gemini) for uninterrupted, no-limit runs.` }
                   : m
               ),
             };
@@ -370,11 +370,11 @@ export default function Home() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div style={{ width: 34, height: 34, borderRadius: 10, background: "var(--lime)", display: "flex", alignItems: "center", justifyContent: "center", color: "#0a0b0d", fontWeight: 800, fontSize: 18, letterSpacing: "-0.03em" }}>S</div>
             <div>
-              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.1 }}>Sovereign</div>
+              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.1 }}>Asterline</div>
               <div className="mono" style={{ fontSize: 10, color: "var(--muted)", letterSpacing: "0.08em", marginTop: 3, textTransform: "uppercase" }}>AI Command Center</div>
             </div>
           </div>
-          <button className="mobile-close" onClick={() => setSidebarOpen(false)} style={{ display: "none", color: "var(--muted)", padding: 6, fontSize: 20, lineHeight: 1 }} aria-label="Close menu">×</button>
+          <button className="mobile-close" onClick={() => setSidebarOpen(false)} style={{ display: "none", color: "var(--muted)", padding: 6, fontSize: 20, lineHeight: 1 }} aria-label="Close menu">Ã—</button>
         </div>
 
         <button
@@ -418,7 +418,7 @@ export default function Home() {
                 style={{ color: "#6e7683", fontSize: 16, lineHeight: 1, padding: "2px 4px", flexShrink: 0 }}
                 onMouseEnter={(e) => (e.currentTarget.style.color = "#ff6a5a")}
                 onMouseLeave={(e) => (e.currentTarget.style.color = "#6e7683")}
-              >×</button>
+              >Ã—</button>
             </div>
           ))}
         </div>
@@ -478,7 +478,7 @@ export default function Home() {
                   <span style={{ color: "#8a919d" }}> I&apos;ll handle the work.</span>
                 </h1>
                 <p style={{ fontSize: 16, lineHeight: 1.75, color: "#aeb6c2", maxWidth: 680, margin: "0 0 28px" }}>
-                  Strategy, business plans, copy, code, analysis, execution. Give a goal — get a finished, actionable result. No fluff.
+                  Strategy, business plans, copy, code, analysis, execution. Give a goal â€” get a finished, actionable result. No fluff.
                 </p>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
                   {QUICK_PROMPTS.map((q) => (
@@ -493,7 +493,7 @@ export default function Home() {
                       onMouseEnter={(e) => { e.currentTarget.style.borderColor = "#4a5a2a"; e.currentTarget.style.background = "#171b16"; }}
                       onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--line)"; e.currentTarget.style.background = "var(--ink-2)"; }}
                     >
-                      <span style={{ display: "block", color: "var(--lime)", fontSize: 11, marginBottom: 6, fontFamily: "var(--font-mono), monospace", letterSpacing: "0.04em" }}>→</span>
+                      <span style={{ display: "block", color: "var(--lime)", fontSize: 11, marginBottom: 6, fontFamily: "var(--font-mono), monospace", letterSpacing: "0.04em" }}>â†’</span>
                       {q.label}
                     </button>
                   ))}
@@ -515,7 +515,7 @@ export default function Home() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                         <span style={{ fontSize: 13, fontWeight: 600, color: m.role === "user" ? "#dfe2e8" : "var(--paper)" }}>
-                          {m.role === "user" ? "You" : "Sovereign"}
+                          {m.role === "user" ? "You" : "Asterline"}
                         </span>
                         {m.role === "assistant" && m.content && (
                           <button onClick={() => copyMsg(m.content)} className="mono" style={{ fontSize: 10, color: "#6f7783", padding: "2px 0" }} title="Copy">
@@ -560,7 +560,7 @@ export default function Home() {
               <button
                 onClick={() => { const v = !goalMode; setGoalMode(v); goalModeRef.current = v; if (!v) { setAutoRun(false); autoRunRef.current = false; } }}
                 style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 10, border: `1px solid ${goalMode ? "#3f5a1a" : "var(--line)"}`, background: goalMode ? "rgba(184,240,60,0.08)" : "transparent" }}
-                title="When on, Sovereign keeps executing steps until the goal is complete"
+                title="When on, Asterline keeps executing steps until the goal is complete"
               >
                 <span style={{ width: 34, height: 20, borderRadius: 99, background: goalMode ? "var(--lime)" : "#3a3f4a", position: "relative", transition: "all 0.15s" }}>
                   <span style={{ position: "absolute", top: 3, left: goalMode ? 17 : 3, width: 14, height: 14, borderRadius: 99, background: goalMode ? "#0a0b0d" : "#d5d9e1", transition: "all 0.15s" }} />
@@ -569,7 +569,7 @@ export default function Home() {
                 <span className="mono" style={{ fontSize: 10, color: "#7f8794" }}>{goalMode ? "runs until complete" : "single reply"}</span>
               </button>
               <div className="mono" style={{ fontSize: 10, color: autoRun ? "#cfe57a" : "#6f7783", letterSpacing: "0.03em" }}>
-                {autoRun ? `● AUTO-RUNNING · step ${goalSteps + 1}` : goalMode ? "Will auto-continue to end goal" : "Manual mode"}
+                {autoRun ? `â— AUTO-RUNNING Â· step ${goalSteps + 1}` : goalMode ? "Will auto-continue to end goal" : "Manual mode"}
               </div>
             </div>
             <div style={{
@@ -581,7 +581,7 @@ export default function Home() {
                 value={input}
                 onChange={(e) => onInput(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={goalMode ? "State your end goal… (e.g. 'Build a profitable niche business for me')" : "Give a command…"}
+                placeholder={goalMode ? "State your end goalâ€¦ (e.g. 'Build a profitable niche business for me')" : "Give a commandâ€¦"}
                 rows={1}
                 style={{
                   width: "100%", resize: "none", padding: "6px 6px 8px",
@@ -591,7 +591,7 @@ export default function Home() {
               />
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, paddingTop: 6 }}>
                 <div className="mono" style={{ fontSize: 10, color: "#6f7783", paddingLeft: 6, letterSpacing: "0.02em" }}>
-                  {goalMode ? "Goal mode: auto-continues until complete" : "Enter to send · Shift+Enter for new line"}
+                  {goalMode ? "Goal mode: auto-continues until complete" : "Enter to send Â· Shift+Enter for new line"}
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   {streaming || autoRun ? (
@@ -616,7 +616,7 @@ export default function Home() {
               </div>
             </div>
             <div className="mono" style={{ textAlign: "center", fontSize: 10, color: "#5f6672", marginTop: 10, letterSpacing: "0.02em" }}>
-              Free AI by default · Add your own key in Settings for unlimited uninterrupted runs.
+              Free AI by default Â· Add your own key in Settings for unlimited uninterrupted runs.
             </div>
           </div>
         </div>
@@ -633,7 +633,7 @@ export default function Home() {
                   Default runs on free AI (no key). Plug in any OpenAI-compatible provider for more power.
                 </p>
               </div>
-              <button onClick={() => setSettingsOpen(false)} style={{ color: "#8a919d", fontSize: 22, lineHeight: 1, padding: 4 }}>×</button>
+              <button onClick={() => setSettingsOpen(false)} style={{ color: "#8a919d", fontSize: 22, lineHeight: 1, padding: 4 }}>Ã—</button>
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -684,7 +684,7 @@ export default function Home() {
                       style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14 }}
                     />
                     <div style={{ fontSize: 12, color: "#7f8794", marginTop: 6, lineHeight: 1.6 }}>
-                      Examples: Groq <span className="mono">https://api.groq.com/openai/v1</span> · OpenRouter <span className="mono">https://openrouter.ai/api/v1</span> · Gemini OpenAI <span className="mono">https://generativelanguage.googleapis.com/v1beta/openai</span>
+                      Examples: Groq <span className="mono">https://api.groq.com/openai/v1</span> Â· OpenRouter <span className="mono">https://openrouter.ai/api/v1</span> Â· Gemini OpenAI <span className="mono">https://generativelanguage.googleapis.com/v1beta/openai</span>
                     </div>
                   </label>
                   <label style={{ display: "block" }}>
@@ -743,3 +743,4 @@ export default function Home() {
     </div>
   );
 }
+

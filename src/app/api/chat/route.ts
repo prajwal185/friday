@@ -10,7 +10,7 @@ type Settings = {
   model?: string;
 };
 
-const SYSTEM_PROMPT = `You are Sovereign, a supreme AI business operator and strategic partner.
+const SYSTEM_PROMPT = `You are Asterline, a supreme AI business operator and strategic partner.
 
 Core behavior:
 - Be decisive, specific, and action-oriented. Deliver real work, not vague advice.
@@ -241,3 +241,4 @@ export async function POST(req: NextRequest) {
     });
   }
 }
+

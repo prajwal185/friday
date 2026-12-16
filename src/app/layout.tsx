@@ -15,9 +15,9 @@ const dmMono = DM_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Sovereign AI — Command Center",
+  title: "Sovereign AI â€” Command Center",
   description:
-    "A powerful AI command center for business, strategy, and execution. Built to ship outcomes.",
+    "Asterline: an autonomous AI command center that executes goals to completion.",
   icons: { icon: "/favicon.ico" },
 };
 
@@ -34,3 +34,4 @@ export default function RootLayout({
     </html>
   );
 }
+
