@@ -48,12 +48,19 @@ function loadChats(): Chat[] {
 function saveChats(chats: Chat[]) {
   localStorage.setItem("Friday.chats", JSON.stringify(chats.slice(0, 40)));
 }
+const FREE_POLLINATIONS_MODELS = ["openai", "openai-fast"];
+
 function loadSettings(): Settings {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
   try {
     const raw = localStorage.getItem("Friday.settings");
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const s = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    // Sanitize: only known-good free models are accepted for the pollinations provider.
+    if (s.provider !== "custom" && !FREE_POLLINATIONS_MODELS.includes(s.model)) {
+      s.model = "openai";
+    }
+    return s;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -92,6 +99,22 @@ export default function Home() {
   useEffect(() => { goalModeRef.current = goalMode; }, [goalMode]);
   useEffect(() => { goalStepsRef.current = goalSteps; }, [goalSteps]);
   useEffect(() => { chatsRef.current = chats; }, [chats]);
+
+  const toggleGoalMode = useCallback(() => {
+    const v = !goalMode;
+    setGoalMode(v);
+    goalModeRef.current = v;
+    if (!v) {
+      setAutoRun(false);
+      autoRunRef.current = false;
+    }
+  }, [goalMode]);
+
+  const toggleAutoRun = useCallback(() => {
+    const v = !autoRun;
+    setAutoRun(v);
+    autoRunRef.current = v;
+  }, [autoRun]);
 
   // hydrate
   useEffect(() => {
@@ -558,7 +581,7 @@ export default function Home() {
           <div style={{ maxWidth: 860, margin: "0 auto" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
               <button
-                onClick={() => { const v = !goalMode; setGoalMode(v); goalModeRef.current = v; if (!v) { setAutoRun(false); autoRunRef.current = false; } }}
+                onClick={toggleGoalMode}
                 style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 10, border: `1px solid ${goalMode ? "#3f5a1a" : "var(--line)"}`, background: goalMode ? "rgba(184,240,60,0.08)" : "transparent" }}
                 title="When on, Friday keeps executing steps until the goal is complete"
               >
@@ -701,6 +724,40 @@ export default function Home() {
                   </label>
                 </>
               )}
+            </div>
+
+            <div style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 14, display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>
+              <div className="mono" style={{ fontSize: 11, color: "#aab2be", letterSpacing: "0.04em" }}>BEHAVIOR</div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>Goal mode</div>
+                  <div style={{ fontSize: 12, color: "#7f8794", marginTop: 2 }}>Keep executing steps until the goal is complete</div>
+                </div>
+                <button
+                  onClick={toggleGoalMode}
+                  title="Toggle goal mode"
+                  style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", borderRadius: 99, border: `1px solid ${goalMode ? "var(--lime)" : "var(--line)"}`, background: goalMode ? "rgba(184,240,60,0.08)" : "transparent" }}
+                >
+                  <span style={{ width: 34, height: 20, borderRadius: 99, background: goalMode ? "var(--lime)" : "#3a3f4a", position: "relative", transition: "all 0.15s" }}>
+                    <span style={{ position: "absolute", top: 3, left: goalMode ? 17 : 3, width: 14, height: 14, borderRadius: 99, background: goalMode ? "#0a0b0d" : "#d5d9e1", transition: "all 0.15s" }} />
+                  </span>
+                </button>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>Auto-run</div>
+                  <div style={{ fontSize: 12, color: "#7f8794", marginTop: 2 }}>Automatically continue to the next step after each reply</div>
+                </div>
+                <button
+                  onClick={toggleAutoRun}
+                  title="Toggle auto-run"
+                  style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 6px", borderRadius: 99, border: `1px solid ${autoRun ? "var(--lime)" : "var(--line)"}`, background: autoRun ? "rgba(184,240,60,0.08)" : "transparent" }}
+                >
+                  <span style={{ width: 34, height: 20, borderRadius: 99, background: autoRun ? "var(--lime)" : "#3a3f4a", position: "relative", transition: "all 0.15s" }}>
+                    <span style={{ position: "absolute", top: 3, left: autoRun ? 17 : 3, width: 14, height: 14, borderRadius: 99, background: autoRun ? "#0a0b0d" : "#d5d9e1", transition: "all 0.15s" }} />
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 20, paddingTop: 16, borderTop: "1px solid var(--line)" }}>

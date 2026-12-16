@@ -152,8 +152,10 @@ export async function POST(req: NextRequest) {
     }
 
     // Pollinations: use non-streaming for reliability, then emit as SSE.
-    // Try selected model, then fall back across free models.
-    const modelsToTry = [upstream.model, ...FREE_MODELS.filter((m) => m !== upstream.model)];
+    // Only known-good free aliases are tried; a bogus saved model
+    // (e.g. "openai/gpt-6-luna:classic") would 400 and surface as an error.
+    // (The custom-provider path returns earlier, so this is always Pollinations.)
+    const modelsToTry = FREE_MODELS;
     let lastErrText = "";
     let lastStatus = 0;
     let upstreamRes: Response | null = null;
