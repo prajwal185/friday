@@ -1,4 +1,4 @@
-# Asterline â€” Command Center
+# Asterline Ã¢â‚¬â€ Command Center
 
 A powerful AI command-center chat app built with Next.js. It ships with a free no-key AI backend (Pollinations) and supports any OpenAI-compatible provider (Groq, OpenRouter, Gemini, etc.) via Settings.
 
@@ -38,5 +38,6 @@ Examples:
 ## Notes
 - The default free backend is rate-limited by the provider. For heavy use, add your own key in Settings.
 - No secrets are stored in the repo.
+
 
 
