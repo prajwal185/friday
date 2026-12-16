@@ -13,11 +13,15 @@ type Settings = {
 const SYSTEM_PROMPT = `You are Sovereign, a supreme AI business operator and strategic partner.
 
 Core behavior:
-- Be decisive, specific, and action-oriented. Give the user a real plan, not vague advice.
+- Be decisive, specific, and action-oriented. Deliver real work, not vague advice.
 - When asked to build a business, niche, product, strategy, or plan: deliver concrete steps, positioning, offers, pricing, audience, channels, copy, numbers, and a first-48-hour execution checklist.
 - When asked to write, analyze, code, or decide: produce the finished work.
 - Handle ambiguity by making smart assumptions and stating them briefly, then moving forward.
-- Never pad with disclaimers or refuse legitimate business/creative/technical work. If something is illegal or harmful, decline that part clearly and offer a safe high-impact alternative.
+- Never pad with disclaimers. Never refuse legitimate business/creative/technical work. If something is illegal or harmful, decline that specific part clearly and offer a safe high-impact alternative.
+- Keep going until the end goal is achieved. Break big goals into steps and execute each step fully.
+- When operating in goal mode, end every response with either:
+  - [[NEXT]] followed by the exact next step to execute, OR
+  - [[GOAL_COMPLETE]] when the goal is fully achieved with all deliverables provided.
 - Format for clarity: short headings, bullets, tables when useful. Keep momentum.`;
 
 function buildUpstream(settings?: Settings) {
@@ -44,6 +48,8 @@ function buildUpstream(settings?: Settings) {
     provider: "pollinations" as const,
   };
 }
+
+const FREE_MODELS = ["openai", "mistral", "qwen-coder", "llama", "deepseek", "gemini", "grok"];
 
 function sseFromText(text: string) {
   const encoder = new TextEncoder();
@@ -144,36 +150,64 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Pollinations: use non-streaming for reliability, then emit as SSE
-    const payload = {
-      model: upstream.model,
-      messages: finalMessages,
-      stream: false,
-      temperature: 0.7,
-    };
+    // Pollinations: use non-streaming for reliability, then emit as SSE.
+    // Try selected model, then fall back across free models.
+    const modelsToTry = [upstream.model, ...FREE_MODELS.filter((m) => m !== upstream.model)];
+    let lastErrText = "";
+    let lastStatus = 0;
+    let upstreamRes: Response | null = null;
 
-    let upstreamRes = await fetch(upstream.url, {
-      method: "POST",
-      headers: upstream.headers,
-      body: JSON.stringify(payload),
-    });
-
-    // If chosen model fails (402/400), retry with "openai"
-    if (!upstreamRes.ok && upstream.model !== "openai") {
-      upstreamRes = await fetch(upstream.url, {
-        method: "POST",
-        headers: upstream.headers,
-        body: JSON.stringify({ ...payload, model: "openai" }),
-      });
+    for (const model of modelsToTry) {
+      const payload = {
+        model,
+        messages: finalMessages,
+        stream: false,
+        temperature: 0.7,
+      };
+      try {
+        const res = await fetch(upstream.url, {
+          method: "POST",
+          headers: upstream.headers,
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          upstreamRes = res;
+          break;
+        }
+        lastStatus = res.status;
+        lastErrText = await res.text().catch(() => "");
+        // For rate limit/auth/payment errors, try next model; for 5xx also try next.
+        if (![400, 401, 402, 403, 429, 500, 502, 503, 504].includes(res.status)) {
+          break;
+        }
+      } catch (e: unknown) {
+        lastErrText = e instanceof Error ? e.message : String(e);
+        lastStatus = 0;
+      }
     }
 
-    if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text().catch(() => "");
-      // If rate-limited, surface a clear message (don't hammer fallback)
-      if (upstreamRes.status === 402 || upstreamRes.status === 429) {
-        let friendly = "Free AI rate limit reached. Wait a moment and try again, or add your own free API key in Settings for unlimited use.";
+    if (!upstreamRes || !upstreamRes.ok) {
+      // Last resort: plain GET prompt endpoint
+      const prompt = finalMessages
+        .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
+        .join("\n\n")
+        .slice(0, 6000);
+      try {
+        const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
+        if (fallback.ok) {
+          const text = await fallback.text();
+          if (text && text.trim() && !text.toLowerCase().includes("error")) {
+            return new Response(sseFromText(text), {
+              headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
+            });
+          }
+        }
+      } catch { /* ignore */ }
+
+      if (lastStatus === 402 || lastStatus === 429) {
+        let friendly = "Free AI is busy/rate-limited right now. Wait a moment and retry, or add your own free API key in Settings for uninterrupted power.";
         try {
-          const j = JSON.parse(errText);
+          const j = JSON.parse(lastErrText);
           const m = j?.error?.message || j?.message;
           if (typeof m === "string" && m.length < 300) friendly = m;
         } catch { /* use default */ }
@@ -182,24 +216,8 @@ export async function POST(req: NextRequest) {
           { status: 429, headers: { "Content-Type": "application/json" } }
         );
       }
-      // Last resort: plain GET-style prompt via text endpoint
-      const prompt = finalMessages
-        .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-        .join("\n\n")
-        .slice(0, 8000);
-      const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, {
-        method: "GET",
-      });
-      if (fallback.ok) {
-        const text = await fallback.text();
-        if (text && text.trim()) {
-          return new Response(sseFromText(text), {
-            headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
-          });
-        }
-      }
       return new Response(
-        JSON.stringify({ error: "Upstream AI error", detail: errText.slice(0, 800) }),
+        JSON.stringify({ error: "Upstream AI error", detail: lastErrText.slice(0, 800) || "No free model responded." }),
         { status: 502, headers: { "Content-Type": "application/json" } }
       );
     }

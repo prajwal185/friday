@@ -77,9 +77,21 @@ export default function Home() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [goalMode, setGoalMode] = useState(true);
+  const [autoRun, setAutoRun] = useState(false);
+  const [goalSteps, setGoalSteps] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const autoRunRef = useRef(false);
+  const goalModeRef = useRef(true);
+  const goalStepsRef = useRef(0);
+  const chatsRef = useRef<Chat[]>([]);
+
+  useEffect(() => { autoRunRef.current = autoRun; }, [autoRun]);
+  useEffect(() => { goalModeRef.current = goalMode; }, [goalMode]);
+  useEffect(() => { goalStepsRef.current = goalSteps; }, [goalSteps]);
+  useEffect(() => { chatsRef.current = chats; }, [chats]);
 
   // hydrate
   useEffect(() => {
@@ -122,15 +134,154 @@ export default function Home() {
     });
   }, []);
 
-  const updateMessages = useCallback((chatId: string, updater: (msgs: Message[]) => Message[]) => {
+  // (kept for future use)
+
+  const runChat = useCallback(async (chatId: string, userContent: string, isContinuation: boolean) => {
+    const userMsg: Message = { id: uid(), role: "user", content: userContent };
+    const asstMsg: Message = { id: uid(), role: "assistant", content: "" };
+
     setChats((prev) =>
       prev.map((c) => {
         if (c.id !== chatId) return c;
-        const nextMsgs = updater(c.messages);
+        const nextMsgs = [...c.messages, userMsg, asstMsg];
         return { ...c, messages: nextMsgs, title: chatTitle(nextMsgs), updatedAt: Date.now() };
       })
     );
-  }, []);
+
+    setStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    let finalText = "";
+    try {
+      const current = chatsRef.current.find((c) => c.id === chatId);
+      const baseHistory = (current?.messages || [])
+        .filter((m) => !(isContinuation && m.role === "user" && m.content.startsWith("Continue. Execute the next step now"))) // keep history lean
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      const goalNudge = goalModeRef.current
+        ? { role: "system" as const, content: "GOAL MODE IS ON. Keep executing until the end goal is fully achieved. Do not stop early. Do not say you can't. After each response include [[NEXT]] with the exact next concrete action if work remains, or [[GOAL_COMPLETE]] only when fully done with all deliverables." }
+        : null;
+
+      const history = [
+        ...(goalNudge ? [goalNudge] : []),
+        ...baseHistory,
+        { role: "user" as const, content: userContent },
+      ];
+
+      const doFetch = async (): Promise<Response> => {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history, settings }),
+          signal: controller.signal,
+        });
+        return res;
+      };
+
+      let res = await doFetch();
+      // Auto-retry on rate limit to keep going until goal achieved
+      let retries = 0;
+      while (res.status === 429 && retries < 4 && autoRunRef.current) {
+        retries++;
+        const err = await res.json().catch(() => ({}));
+        const detail = String(err?.detail || "");
+        const waitMatch = detail.match(/(\d+)\s*s/);
+        const waitSec = Math.min(60, Math.max(5, waitMatch ? parseInt(waitMatch[1], 10) : 15 * retries));
+        setError(`Free AI cooling down — retrying in ${waitSec}s (step continues automatically)...`);
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        setError(null);
+        if (!autoRunRef.current) break;
+        res = await doFetch();
+      }
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.detail || err?.error || `Request failed (${res.status})`);
+      }
+
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("No response stream");
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const data = trimmed.slice(5).trim();
+          if (data === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(data);
+            const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? "";
+            if (delta) {
+              finalText += delta;
+              setChats((prev) =>
+                prev.map((c) => {
+                  if (c.id !== chatId) return c;
+                  return {
+                    ...c,
+                    messages: c.messages.map((m) => (m.id === asstMsg.id ? { ...m, content: m.content + delta } : m)),
+                    updatedAt: Date.now(),
+                  };
+                })
+              );
+            }
+          } catch {
+            // ignore partial json
+          }
+        }
+      }
+    } catch (e: unknown) {
+      if ((e as Error).name === "AbortError") {
+        // stopped by user
+      } else {
+        const msg = e instanceof Error ? e.message : "Something went wrong";
+        setError(msg);
+        setChats((prev) =>
+          prev.map((c) => {
+            if (c.id !== chatId) return c;
+            return {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === asstMsg.id && !m.content
+                  ? { ...m, content: `⚠️ ${msg}\n\nTip: open **Settings** and plug in a free API key (Groq / OpenRouter / Gemini) for uninterrupted, no-limit runs.` }
+                  : m
+              ),
+            };
+          })
+        );
+      }
+    } finally {
+      setStreaming(false);
+      abortRef.current = null;
+    }
+
+    // Auto-continue if goal mode is on
+    const done = /\[\[GOAL_COMPLETE\]\]/i.test(finalText);
+    const canContinue = goalModeRef.current && autoRunRef.current && !done && !abortRef.current && goalStepsRef.current < 12;
+    if (canContinue && finalText.trim().length > 0) {
+      const nextStep = goalStepsRef.current + 1;
+      setGoalSteps(nextStep);
+      goalStepsRef.current = nextStep;
+      // small pause so UI updates
+      await new Promise((r) => setTimeout(r, 800));
+      if (autoRunRef.current) {
+        await runChat(chatId, "Continue. Execute the next step now. Do not repeat what is already done. Deliver the next concrete output. End with [[NEXT]] if more remains, or [[GOAL_COMPLETE]] when the end goal is fully achieved.", true);
+      }
+    } else if (done) {
+      setAutoRun(false);
+      autoRunRef.current = false;
+    } else if (goalModeRef.current && autoRunRef.current && !done && goalStepsRef.current >= 12) {
+      setAutoRun(false);
+      autoRunRef.current = false;
+    }
+  }, [settings]);
 
   const send = useCallback(
     async (text?: string) => {
@@ -148,91 +299,24 @@ export default function Home() {
         chatId = c.id;
       }
 
-      const userMsg: Message = { id: uid(), role: "user", content };
-      const asstMsg: Message = { id: uid(), role: "assistant", content: "" };
+      // reset goal run counters for a fresh user command
+      setGoalSteps(0);
+      goalStepsRef.current = 0;
+      const shouldAutoRun = goalModeRef.current;
+      setAutoRun(shouldAutoRun);
+      autoRunRef.current = shouldAutoRun;
 
-      setChats((prev) =>
-        prev.map((c) => {
-          if (c.id !== chatId) return c;
-          const nextMsgs = [...c.messages, userMsg, asstMsg];
-          return { ...c, messages: nextMsgs, title: chatTitle(nextMsgs), updatedAt: Date.now() };
-        })
-      );
-
-      setStreaming(true);
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      try {
-        const history = (chats.find((c) => c.id === chatId)?.messages || []).concat(userMsg).map((m) => ({
-          role: m.role,
-          content: m.content,
-        }));
-
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: history, settings }),
-          signal: controller.signal,
-        });
-
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err?.detail || err?.error || `Request failed (${res.status})`);
-        }
-
-        const reader = res.body?.getReader();
-        if (!reader) throw new Error("No response stream");
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith("data:")) continue;
-            const data = trimmed.slice(5).trim();
-            if (data === "[DONE]") continue;
-            try {
-              const parsed = JSON.parse(data);
-              const delta = parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.message?.content ?? "";
-              if (delta) {
-                updateMessages(chatId!, (msgs) =>
-                  msgs.map((m) => (m.id === asstMsg.id ? { ...m, content: m.content + delta } : m))
-                );
-              }
-            } catch {
-              // ignore partial json
-            }
-          }
-        }
-      } catch (e: unknown) {
-        if ((e as Error).name === "AbortError") {
-          // stopped by user
-        } else {
-          const msg = e instanceof Error ? e.message : "Something went wrong";
-          setError(msg);
-          updateMessages(chatId!, (msgs) =>
-            msgs.map((m) =>
-              m.id === asstMsg.id && !m.content
-                ? { ...m, content: `⚠️ ${msg}\n\nTip: open **Settings** to plug in your own free API key (Groq / OpenRouter / Gemini) for more power.` }
-                : m
-            )
-          );
-        }
-      } finally {
-        setStreaming(false);
-        abortRef.current = null;
-      }
+      const goalPrefix = goalModeRef.current
+        ? "END GOAL (achieve fully, no strings attached):\n"
+        : "";
+      await runChat(chatId, goalPrefix + content, false);
     },
-    [input, streaming, activeId, chats, settings, updateMessages]
+    [input, streaming, activeId, runChat]
   );
 
   const stop = () => {
+    setAutoRun(false);
+    autoRunRef.current = false;
     abortRef.current?.abort();
   };
 
@@ -472,6 +556,22 @@ export default function Home() {
         {/* Composer */}
         <div style={{ padding: "10px 20px 22px" }}>
           <div style={{ maxWidth: 860, margin: "0 auto" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
+              <button
+                onClick={() => { const v = !goalMode; setGoalMode(v); goalModeRef.current = v; if (!v) { setAutoRun(false); autoRunRef.current = false; } }}
+                style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 10, border: `1px solid ${goalMode ? "#3f5a1a" : "var(--line)"}`, background: goalMode ? "rgba(184,240,60,0.08)" : "transparent" }}
+                title="When on, Sovereign keeps executing steps until the goal is complete"
+              >
+                <span style={{ width: 34, height: 20, borderRadius: 99, background: goalMode ? "var(--lime)" : "#3a3f4a", position: "relative", transition: "all 0.15s" }}>
+                  <span style={{ position: "absolute", top: 3, left: goalMode ? 17 : 3, width: 14, height: 14, borderRadius: 99, background: goalMode ? "#0a0b0d" : "#d5d9e1", transition: "all 0.15s" }} />
+                </span>
+                <span style={{ fontSize: 12, color: goalMode ? "#dceca8" : "#9aa2af", fontWeight: 600 }}>Goal mode</span>
+                <span className="mono" style={{ fontSize: 10, color: "#7f8794" }}>{goalMode ? "runs until complete" : "single reply"}</span>
+              </button>
+              <div className="mono" style={{ fontSize: 10, color: autoRun ? "#cfe57a" : "#6f7783", letterSpacing: "0.03em" }}>
+                {autoRun ? `● AUTO-RUNNING · step ${goalSteps + 1}` : goalMode ? "Will auto-continue to end goal" : "Manual mode"}
+              </div>
+            </div>
             <div style={{
               background: "var(--ink-2)", border: "1px solid var(--line-2)", borderRadius: 16,
               padding: "12px 12px 10px", boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
@@ -481,7 +581,7 @@ export default function Home() {
                 value={input}
                 onChange={(e) => onInput(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder="Give a command… (e.g. 'Build a profitable niche business for me')"
+                placeholder={goalMode ? "State your end goal… (e.g. 'Build a profitable niche business for me')" : "Give a command…"}
                 rows={1}
                 style={{
                   width: "100%", resize: "none", padding: "6px 6px 8px",
@@ -491,10 +591,10 @@ export default function Home() {
               />
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, paddingTop: 6 }}>
                 <div className="mono" style={{ fontSize: 10, color: "#6f7783", paddingLeft: 6, letterSpacing: "0.02em" }}>
-                  Enter to send · Shift+Enter for new line
+                  {goalMode ? "Goal mode: auto-continues until complete" : "Enter to send · Shift+Enter for new line"}
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
-                  {streaming ? (
+                  {streaming || autoRun ? (
                     <button
                       onClick={stop}
                       style={{ padding: "10px 16px", borderRadius: 10, background: "#2a1a19", color: "#ff9a90", border: "1px solid #5a2f2b", fontSize: 13, fontWeight: 600 }}
@@ -510,13 +610,13 @@ export default function Home() {
                         fontSize: 13, fontWeight: 700, transition: "all 0.15s ease",
                         cursor: input.trim() ? "pointer" : "default",
                       }}
-                    >Execute</button>
+                    >{goalMode ? "Execute Goal" : "Execute"}</button>
                   )}
                 </div>
               </div>
             </div>
             <div className="mono" style={{ textAlign: "center", fontSize: 10, color: "#5f6672", marginTop: 10, letterSpacing: "0.02em" }}>
-              Sovereign AI can make mistakes. Verify important decisions.
+              Free AI by default · Add your own key in Settings for unlimited uninterrupted runs.
             </div>
           </div>
         </div>
