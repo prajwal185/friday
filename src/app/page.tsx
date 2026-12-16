@@ -37,7 +37,7 @@ function uid() {
 function loadChats(): Chat[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem("Asterline.chats");
+    const raw = localStorage.getItem("Friday.chats");
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -46,12 +46,12 @@ function loadChats(): Chat[] {
   }
 }
 function saveChats(chats: Chat[]) {
-  localStorage.setItem("Asterline.chats", JSON.stringify(chats.slice(0, 40)));
+  localStorage.setItem("Friday.chats", JSON.stringify(chats.slice(0, 40)));
 }
 function loadSettings(): Settings {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
   try {
-    const raw = localStorage.getItem("Asterline.settings");
+    const raw = localStorage.getItem("Friday.settings");
     if (!raw) return DEFAULT_SETTINGS;
     return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch {
@@ -59,7 +59,7 @@ function loadSettings(): Settings {
   }
 }
 function saveSettings(s: Settings) {
-  localStorage.setItem("Asterline.settings", JSON.stringify(s));
+  localStorage.setItem("Friday.settings", JSON.stringify(s));
 }
 
 function chatTitle(messages: Message[]) {
@@ -370,7 +370,7 @@ export default function Home() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div style={{ width: 34, height: 34, borderRadius: 10, background: "var(--lime)", display: "flex", alignItems: "center", justifyContent: "center", color: "#0a0b0d", fontWeight: 800, fontSize: 18, letterSpacing: "-0.03em" }}>S</div>
             <div>
-              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.1 }}>Asterline</div>
+              <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.1 }}>Friday</div>
               <div className="mono" style={{ fontSize: 10, color: "var(--muted)", letterSpacing: "0.08em", marginTop: 3, textTransform: "uppercase" }}>AI Command Center</div>
             </div>
           </div>
@@ -515,7 +515,7 @@ export default function Home() {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
                         <span style={{ fontSize: 13, fontWeight: 600, color: m.role === "user" ? "#dfe2e8" : "var(--paper)" }}>
-                          {m.role === "user" ? "You" : "Asterline"}
+                          {m.role === "user" ? "You" : "Friday"}
                         </span>
                         {m.role === "assistant" && m.content && (
                           <button onClick={() => copyMsg(m.content)} className="mono" style={{ fontSize: 10, color: "#6f7783", padding: "2px 0" }} title="Copy">
@@ -560,7 +560,7 @@ export default function Home() {
               <button
                 onClick={() => { const v = !goalMode; setGoalMode(v); goalModeRef.current = v; if (!v) { setAutoRun(false); autoRunRef.current = false; } }}
                 style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 10, border: `1px solid ${goalMode ? "#3f5a1a" : "var(--line)"}`, background: goalMode ? "rgba(184,240,60,0.08)" : "transparent" }}
-                title="When on, Asterline keeps executing steps until the goal is complete"
+                title="When on, Friday keeps executing steps until the goal is complete"
               >
                 <span style={{ width: 34, height: 20, borderRadius: 99, background: goalMode ? "var(--lime)" : "#3a3f4a", position: "relative", transition: "all 0.15s" }}>
                   <span style={{ position: "absolute", top: 3, left: goalMode ? 17 : 3, width: 14, height: 14, borderRadius: 99, background: goalMode ? "#0a0b0d" : "#d5d9e1", transition: "all 0.15s" }} />

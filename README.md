@@ -1,4 +1,4 @@
-# Asterline Ã¢â‚¬â€ Command Center
+# Friday Ã¢â‚¬â€ Command Center
 
 A powerful AI command-center chat app built with Next.js. It ships with a free no-key AI backend (Pollinations) and supports any OpenAI-compatible provider (Groq, OpenRouter, Gemini, etc.) via Settings.
 
@@ -19,7 +19,7 @@ npm run dev
 Open http://localhost:3000
 
 ## Deploy
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fprajwal185%2Fsovereign-ai-command-center&project-name=asterline&repository-name=asterline)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fprajwal185%2Fsovereign-ai-command-center&project-name=friday&repository-name=friday)
 
 Or:
 ```bash

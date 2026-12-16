@@ -17,7 +17,7 @@ const dmMono = DM_Mono({
 export const metadata: Metadata = {
   title: "Sovereign AI â€” Command Center",
   description:
-    "Asterline: an autonomous AI command center that executes goals to completion.",
+    "Friday: an autonomous AI command center that executes goals to completion.",
   icons: { icon: "/favicon.ico" },
 };
 
