@@ -209,7 +209,12 @@ export async function POST(req: NextRequest) {
     let lastStatus = 0;
     let answer = "";
 
-    for (const model of modelsToTry) {
+    // Try without explicit model first (lets Pollinations pick its default and
+    // avoids the intermittent "openai/gpt-6-luna:classic" alias resolution bug),
+    // then fall back to explicit canonical models from the live catalog.
+    const modelCandidates: Array<string | undefined> = [undefined, ...modelsToTry];
+
+    for (const model of modelCandidates) {
       // Pollinations classic free endpoint: keep payload minimal. Collapse the
       // conversation into a single user prompt; multi-message requests with a
       // long first message can hit a stale upstream model-alias error. Add a
@@ -220,11 +225,11 @@ export async function POST(req: NextRequest) {
           .map((m) => (m.role === "system" ? m.content : `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`))
           .join("\n\n")
       ) + `\n\n(request-${Date.now().toString(36)})`;
-      const payload = {
-        model,
+      const payload: Record<string, unknown> = {
         messages: [{ role: "user", content: prompt }],
         stream: false,
       };
+      if (model) payload.model = model;
       try {
         const res = await fetch(upstream.url, {
           method: "POST",
@@ -260,12 +265,14 @@ export async function POST(req: NextRequest) {
       // resolution is flaky on the classic API).
       const lastUser = [...finalMessages].reverse().find((m) => m.role === "user")?.content || "Hello";
       const promptCandidates = [
+        // Short prompt first: reliable, avoids URL-length 404s.
+        sanitizePrompt(`You are Friday, a decisive AI operator. Be specific and actionable.\n\n${lastUser}`).slice(0, 3500),
+        // Full conversation as GET (may 404 if too long, but worth trying).
         sanitizePrompt(
           finalMessages
             .map((m) => (m.role === "system" ? m.content : `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`))
             .join("\n\n")
-        ).slice(0, 6000) + `\n\n(request-${Date.now().toString(36)})`,
-        sanitizePrompt(`You are Friday, a decisive AI operator. ${lastUser}`).slice(0, 4000),
+        ).slice(0, 3500) + `\n\n(request-${Date.now().toString(36)})`,
       ];
       for (const prompt of promptCandidates) {
         try {
