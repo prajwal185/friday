@@ -173,8 +173,12 @@ export async function POST(req: NextRequest) {
     for (const model of modelsToTry) {
       // Pollinations classic free endpoint: keep payload minimal. Collapse the
       // conversation into a single user prompt; multi-message requests with a
-      // long first message can hit a stale upstream model-alias error.
-      const prompt = finalMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n");
+      // long first message can hit a stale upstream model-alias error. Add a
+      // small nonce so we don't hit upstream's cached bad response for the same
+      // payload shape.
+      const prompt = finalMessages
+        .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
+        .join("\n\n") + `\n\n[request:${Date.now().toString(36)}]`;
       const payload = {
         model,
         messages: [{ role: "user", content: prompt }],
