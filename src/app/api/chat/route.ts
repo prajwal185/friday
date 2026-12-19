@@ -214,10 +214,12 @@ export async function POST(req: NextRequest) {
       // conversation into a single user prompt; multi-message requests with a
       // long first message can hit a stale upstream model-alias error. Add a
       // small nonce so we don't hit upstream's cached bad response for the same
-      // payload shape.
+      // payload shape. Avoid "SYSTEM:"/"[...]" tokens that can trip gateway parsing.
       const prompt = sanitizePrompt(
-        finalMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n")
-      ) + `\n\n[request:${Date.now().toString(36)}]`;
+        finalMessages
+          .map((m) => (m.role === "system" ? m.content : `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`))
+          .join("\n\n")
+      ) + `\n\n(request-${Date.now().toString(36)})`;
       const payload = {
         model,
         messages: [{ role: "user", content: prompt }],
@@ -256,21 +258,29 @@ export async function POST(req: NextRequest) {
     if (!answer) {
       // Last resort: plain GET prompt endpoint (works even when POST model
       // resolution is flaky on the classic API).
-      const prompt = sanitizePrompt(
-        finalMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n")
-      ).slice(0, 6000) + `\n\n[request:${Date.now().toString(36)}]`;
-      try {
-        const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
-        if (fallback.ok) {
-          const text = (await fallback.text()).trim();
-          const looksLikeErrorJson = text.startsWith("{") && /"error"|"status"\s*:\s*(4|5)\d\d/i.test(text);
-          if (text && !looksLikeErrorJson && !isLimitMessage(text)) {
-            return new Response(sseFromText(text), {
-              headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
-            });
+      const lastUser = [...finalMessages].reverse().find((m) => m.role === "user")?.content || "Hello";
+      const promptCandidates = [
+        sanitizePrompt(
+          finalMessages
+            .map((m) => (m.role === "system" ? m.content : `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`))
+            .join("\n\n")
+        ).slice(0, 6000) + `\n\n(request-${Date.now().toString(36)})`,
+        sanitizePrompt(`You are Friday, a decisive AI operator. ${lastUser}`).slice(0, 4000),
+      ];
+      for (const prompt of promptCandidates) {
+        try {
+          const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
+          if (fallback.ok) {
+            const text = (await fallback.text()).trim();
+            const looksLikeErrorJson = text.startsWith("{") && /"error"|"status"\s*:\s*(4|5)\d\d/i.test(text);
+            if (text && !looksLikeErrorJson && !isLimitMessage(text)) {
+              return new Response(sseFromText(text), {
+                headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
+              });
+            }
           }
-        }
-      } catch { /* ignore */ }
+        } catch { /* ignore */ }
+      }
 
       if (lastStatus === 402 || lastStatus === 429) {
         let friendly = "Free AI is busy/rate-limited right now. Wait a moment and retry, or add your own free API key in Settings for uninterrupted power.";
