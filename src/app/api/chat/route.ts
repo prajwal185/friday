@@ -207,16 +207,18 @@ export async function POST(req: NextRequest) {
     }
 
     if (!upstreamRes || !upstreamRes.ok) {
-      // Last resort: plain GET prompt endpoint
+      // Last resort: plain GET prompt endpoint (works even when POST model
+      // resolution is flaky on the classic API).
       const prompt = finalMessages
         .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
         .join("\n\n")
-        .slice(0, 6000);
+        .slice(0, 6000) + `\n\n[request:${Date.now().toString(36)}]`;
       try {
         const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
         if (fallback.ok) {
-          const text = await fallback.text();
-          if (text && text.trim() && !text.toLowerCase().includes("error")) {
+          const text = (await fallback.text()).trim();
+          const looksLikeErrorJson = text.startsWith("{") && /"error"|"status"\s*:\s*(4|5)\d\d/i.test(text);
+          if (text && !looksLikeErrorJson) {
             return new Response(sseFromText(text), {
               headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
             });
