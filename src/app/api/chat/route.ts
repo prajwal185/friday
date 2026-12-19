@@ -42,15 +42,19 @@ function buildUpstream(settings?: Settings) {
     };
   }
   return {
-    url: "https://text.pollinations.ai/openai",
+    // The classic free API is the root endpoint. Posting to /openai makes
+    // Pollinations combine the path with the resolved model and reject it as
+    // an invalid model/alias (e.g. "openai/gpt-6-luna:classic").
+    url: "https://text.pollinations.ai/",
     headers: { "Content-Type": "application/json" },
-    model: settings?.model || "openai",
+    model: settings?.model || "openai-fast",
     provider: "pollinations" as const,
   };
 }
 
-// Classic free endpoint supports the "openai" family reliably for anonymous use.
-const FREE_MODELS = ["openai", "openai-fast"];
+// Classic free endpoint exposes one anonymous model: openai-fast. The old
+// "openai" alias can resolve to a stale invalid model, so use only canonical.
+const FREE_MODELS = ["openai-fast"];
 
 function sseFromText(text: string) {
   const encoder = new TextEncoder();
@@ -71,9 +75,10 @@ function sseFromText(text: string) {
 
 async function extractTextFromResponse(res: Response): Promise<string> {
   const contentType = res.headers.get("content-type") || "";
+  const raw = await res.text();
+
   if (contentType.includes("text/event-stream")) {
     // parse SSE
-    const raw = await res.text();
     let out = "";
     for (const line of raw.split("\n")) {
       const t = line.trim();
@@ -88,17 +93,22 @@ async function extractTextFromResponse(res: Response): Promise<string> {
     }
     return out;
   }
-  const json = await res.json().catch(() => null);
-  if (json) {
-    const text =
-      json?.choices?.[0]?.message?.content ??
-      json?.choices?.[0]?.delta?.content ??
-      json?.content ??
-      json?.text ??
-      "";
-    if (typeof text === "string") return text;
+
+  if (contentType.includes("application/json")) {
+    try {
+      const json = JSON.parse(raw);
+      const text =
+        json?.choices?.[0]?.message?.content ??
+        json?.choices?.[0]?.delta?.content ??
+        json?.content ??
+        json?.text ??
+        "";
+      if (typeof text === "string" && text) return text;
+    } catch { /* fall through to plain text */ }
   }
-  return "";
+
+  // Classic free API returns plain text from the root endpoint.
+  return raw.trim();
 }
 
 export async function POST(req: NextRequest) {
@@ -161,11 +171,14 @@ export async function POST(req: NextRequest) {
     let upstreamRes: Response | null = null;
 
     for (const model of modelsToTry) {
+      // Pollinations classic free endpoint: keep payload minimal. Collapse the
+      // conversation into a single user prompt; multi-message requests with a
+      // long first message can hit a stale upstream model-alias error.
+      const prompt = finalMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n");
       const payload = {
         model,
-        messages: finalMessages,
+        messages: [{ role: "user", content: prompt }],
         stream: false,
-        temperature: 0.7,
       };
       try {
         const res = await fetch(upstream.url, {
