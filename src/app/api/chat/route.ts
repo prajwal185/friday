@@ -209,84 +209,103 @@ export async function POST(req: NextRequest) {
     let lastStatus = 0;
     let answer = "";
 
-    // Try without explicit model first (lets Pollinations pick its default and
-    // avoids the intermittent "openai/gpt-6-luna:classic" alias resolution bug),
-    // then fall back to explicit canonical models from the live catalog.
-    const modelCandidates: Array<string | undefined> = [undefined, ...modelsToTry];
+    // Always send an explicit canonical model. The upstream's model-less
+    // default still resolves to the stale "openai/gpt-6-luna:classic" alias,
+    // so a model-less request is rejected before any model can be tried.
+    const modelCandidates: string[] = modelsToTry;
+    const lastUser = [...finalMessages].reverse().find((m) => m.role === "user")?.content || "Hello";
 
-    for (const model of modelCandidates) {
-      // Pollinations classic free endpoint: keep payload minimal. Collapse the
-      // conversation into a single user prompt; multi-message requests with a
-      // long first message can hit a stale upstream model-alias error. Add a
-      // small nonce so we don't hit upstream's cached bad response for the same
-      // payload shape. Avoid "SYSTEM:"/"[...]" tokens that can trip gateway parsing.
-      const prompt = sanitizePrompt(
+    // The classic gateway intermittently misparses longer prompts and returns
+    // a 400 "Invalid model or alias: openai/gpt-6-luna:classic" for a valid
+    // request. Keep the full instruction prompt, but fall back to a bare user
+    // message (the most reliable request shape) if it keeps failing.
+    const fullPrompt =
+      sanitizePrompt(
         finalMessages
           .map((m) => (m.role === "system" ? m.content : `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`))
           .join("\n\n")
       ) + `\n\n(request-${Date.now().toString(36)})`;
-      const payload: Record<string, unknown> = {
-        messages: [{ role: "user", content: prompt }],
-        stream: false,
-      };
-      if (model) payload.model = model;
-      try {
-        const res = await fetch(upstream.url, {
-          method: "POST",
-          headers: upstream.headers,
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          lastStatus = res.status;
-          lastErrText = await res.text().catch(() => "");
-          // 402/429 are network-wide free-tier limits ("1 reply every 45s per
-          // network"): retrying another model would only extend the lockout,
-          // so stop and surface the wait message. Other errors are
-          // model-specific: swap to the next model.
-          if (res.status === 402 || res.status === 429) break;
-          continue;
+    const promptVariants = [fullPrompt, sanitizePrompt(lastUser)];
+    const aliasError = (text: string) => /Invalid model or alias/i.test(text);
+
+    attempts:
+    for (const model of modelCandidates) {
+      for (const prompt of promptVariants) {
+        // Retry the same prompt/model a few times to ride out the intermittent
+        // stale-alias 400 (it is a gateway glitch, not a prompt/model problem).
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const payload: Record<string, unknown> = {
+            model,
+            messages: [{ role: "user", content: prompt }],
+            stream: false,
+          };
+          try {
+            const res = await fetch(upstream.url, {
+              method: "POST",
+              headers: upstream.headers,
+              body: JSON.stringify(payload),
+            });
+            if (!res.ok) {
+              lastStatus = res.status;
+              lastErrText = await res.text().catch(() => "");
+              // 402/429 are network-wide free-tier limits: stop immediately,
+              // retrying only extends the lockout.
+              if (res.status === 402 || res.status === 429) break attempts;
+              // Stale-alias 400 is intermittent: retry the same payload.
+              if (res.status === 400 && aliasError(lastErrText) && attempt < 2) {
+                await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
+                continue;
+              }
+              // Other failures: try the next prompt, then the next model.
+              break;
+            }
+            const text = await extractTextFromResponse(res);
+            if (text && !isLimitMessage(text)) {
+              answer = text;
+              break attempts;
+            }
+            // HTTP 200 but empty or a token/usage-limit message: swap prompt.
+            lastStatus = res.status;
+            lastErrText = text || "(empty response)";
+          } catch (e: unknown) {
+            lastErrText = e instanceof Error ? e.message : String(e);
+            lastStatus = 0;
+          }
         }
-        const text = await extractTextFromResponse(res);
-        if (text && !isLimitMessage(text)) {
-          answer = text;
-          break;
-        }
-        // HTTP 200 but empty or a token/usage-limit message: swap to next.
-        lastStatus = res.status;
-        lastErrText = text || "(empty response)";
-      } catch (e: unknown) {
-        lastErrText = e instanceof Error ? e.message : String(e);
-        lastStatus = 0;
       }
     }
 
     if (!answer) {
-      // Last resort: plain GET prompt endpoint (works even when POST model
-      // resolution is flaky on the classic API).
-      const lastUser = [...finalMessages].reverse().find((m) => m.role === "user")?.content || "Hello";
+      // Last resort: plain GET prompt endpoint. The bare user prompt is the
+      // most reliable shape; keep instruction/full prompts as later fallbacks.
       const promptCandidates = [
-        // Short prompt first: reliable, avoids URL-length 404s.
-        sanitizePrompt(`You are Friday, a decisive AI operator. Be specific and actionable.\n\n${lastUser}`).slice(0, 3500),
-        // Full conversation as GET (may 404 if too long, but worth trying).
+        sanitizePrompt(lastUser).slice(0, 3500),
+        sanitizePrompt(`You are Friday, a decisive AI operator. Be specific and actionable. ${lastUser}`).slice(0, 3500),
         sanitizePrompt(
           finalMessages
             .map((m) => (m.role === "system" ? m.content : `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`))
             .join("\n\n")
-        ).slice(0, 3500) + `\n\n(request-${Date.now().toString(36)})`,
+        ).slice(0, 3500),
       ];
       for (const prompt of promptCandidates) {
-        try {
-          const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
-          if (fallback.ok) {
+        // The same intermittent stale-alias 400 can appear on GET: retry.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
             const text = (await fallback.text()).trim();
             const looksLikeErrorJson = text.startsWith("{") && /"error"|"status"\s*:\s*(4|5)\d\d/i.test(text);
-            if (text && !looksLikeErrorJson && !isLimitMessage(text)) {
+            if (fallback.ok && text && !looksLikeErrorJson && !isLimitMessage(text)) {
               return new Response(sseFromText(text), {
                 headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
               });
             }
-          }
-        } catch { /* ignore */ }
+            if (text && aliasError(text) && attempt < 2) {
+              await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
+              continue;
+            }
+          } catch { /* ignore */ }
+          break;
+        }
       }
 
       if (lastStatus === 402 || lastStatus === 429) {
