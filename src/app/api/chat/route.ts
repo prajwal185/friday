@@ -71,6 +71,7 @@ async function freeModels(): Promise<string[]> {
   try {
     const res = await fetch("https://text.pollinations.ai/models", {
       signal: AbortSignal.timeout(5000),
+      cache: "no-store",
     });
     if (!res.ok) return FALLBACK_FREE_MODELS;
     const catalog = await res.json();
@@ -174,6 +175,7 @@ export async function POST(req: NextRequest) {
       const upstreamRes = await fetch(upstream.url, {
         method: "POST",
         headers: upstream.headers,
+        cache: "no-store",
         body: JSON.stringify({
           model: upstream.model,
           messages: finalMessages,
@@ -243,6 +245,7 @@ export async function POST(req: NextRequest) {
             const res = await fetch(upstream.url, {
               method: "POST",
               headers: upstream.headers,
+              cache: "no-store",
               body: JSON.stringify(payload),
             });
             if (!res.ok) {
@@ -291,7 +294,9 @@ export async function POST(req: NextRequest) {
         // The same intermittent stale-alias 400 can appear on GET: retry.
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
+            const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`, {
+              cache: "no-store",
+            });
             const text = (await fallback.text()).trim();
             const looksLikeErrorJson = text.startsWith("{") && /"error"|"status"\s*:\s*(4|5)\d\d/i.test(text);
             if (fallback.ok && text && !looksLikeErrorJson && !isLimitMessage(text)) {
