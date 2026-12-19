@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS: Settings = {
   provider: "pollinations",
   baseUrl: "",
   apiKey: "",
-  model: "openai",
+  model: "openai-fast",
 };
 
 const QUICK_PROMPTS = [
@@ -48,7 +48,10 @@ function loadChats(): Chat[] {
 function saveChats(chats: Chat[]) {
   localStorage.setItem("Friday.chats", JSON.stringify(chats.slice(0, 40)));
 }
-const FREE_POLLINATIONS_MODELS = ["openai", "openai-fast"];
+// Canonical free model for Pollinations (the "openai" alias can resolve to an
+// invalid combined alias upstream). The API route discovers the full live
+// catalog itself, so this list only guards saved settings in the UI.
+const FREE_POLLINATIONS_MODELS = ["openai-fast"];
 
 function loadSettings(): Settings {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
@@ -58,7 +61,7 @@ function loadSettings(): Settings {
     const s = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
     // Sanitize: only known-good free models are accepted for the pollinations provider.
     if (s.provider !== "custom" && !FREE_POLLINATIONS_MODELS.includes(s.model)) {
-      s.model = "openai";
+      s.model = "openai-fast";
     }
     return s;
   } catch {
@@ -183,7 +186,7 @@ export default function Home() {
         .map((m) => ({ role: m.role, content: m.content }));
 
       const goalNudge = goalModeRef.current
-        ? { role: "system" as const, content: "GOAL MODE IS ON. Keep executing until the end goal is fully achieved. Do not stop early. Do not say you can't. After each response include [[NEXT]] with the exact next concrete action if work remains, or [[GOAL_COMPLETE]] only when fully done with all deliverables." }
+        ? { role: "system" as const, content: "GOAL MODE IS ON. Keep executing until the end goal is fully achieved. Do not stop early. Do not say you can't. After each response include NEXT: with the exact next concrete action if work remains, or GOAL_COMPLETE only when fully done with all deliverables." }
         : null;
 
       const history = [
@@ -286,7 +289,9 @@ export default function Home() {
     }
 
     // Auto-continue if goal mode is on
-    const done = /\[\[GOAL_COMPLETE\]\]/i.test(finalText);
+    // Tolerant of both marker styles: the prompt now asks for "GOAL_COMPLETE"
+    // because Pollinations' gateway rejects double-square-bracket tokens.
+    const done = /\bGOAL_COMPLETE\b/i.test(finalText);
     const canContinue = goalModeRef.current && autoRunRef.current && !done && !abortRef.current && goalStepsRef.current < 12;
     if (canContinue && finalText.trim().length > 0) {
       const nextStep = goalStepsRef.current + 1;
@@ -295,7 +300,7 @@ export default function Home() {
       // small pause so UI updates
       await new Promise((r) => setTimeout(r, 800));
       if (autoRunRef.current) {
-        await runChat(chatId, "Continue. Execute the next step now. Do not repeat what is already done. Deliver the next concrete output. End with [[NEXT]] if more remains, or [[GOAL_COMPLETE]] when the end goal is fully achieved.", true);
+        await runChat(chatId, "Continue. Execute the next step now. Do not repeat what is already done. Deliver the next concrete output. End with NEXT: if more remains, or GOAL_COMPLETE when the end goal is fully achieved.", true);
       }
     } else if (done) {
       setAutoRun(false);
@@ -365,7 +370,7 @@ export default function Home() {
 
   const activeModelLabel = settings.provider === "custom"
     ? (settings.model || "custom model")
-    : `pollinations / ${settings.model || "openai"}`;
+    : `pollinations / ${settings.model || "openai-fast"}`;
 
   return (
     <div style={{ height: "100dvh", display: "flex", background: "var(--ink)", color: "var(--paper)", overflow: "hidden" }}>
@@ -680,8 +685,9 @@ export default function Home() {
                     onChange={(e) => setSettings({ ...settings, model: e.target.value })}
                     style={{ width: "100%", padding: "12px 12px", background: "#0d0f14", color: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14, outline: "none" }}
                   >
-                    <option value="openai">openai (free, default)</option>
-                    <option value="openai-fast">openai-fast (free)</option>
+                    {FREE_POLLINATIONS_MODELS.map((m) => (
+                      <option key={m} value={m}>{m} (free)</option>
+                    ))}
                   </select>
                   <div style={{ fontSize: 12, color: "#7f8794", marginTop: 8, lineHeight: 1.6 }}>
                     Free no-key mode uses Pollinations classic free models (rate-limited). For full model choice and uninterrupted runs, switch to Custom provider and add a free Groq/OpenRouter/Gemini key.

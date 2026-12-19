@@ -20,9 +20,17 @@ Core behavior:
 - Never pad with disclaimers. Never refuse legitimate business/creative/technical work. If something is illegal or harmful, decline that specific part clearly and offer a safe high-impact alternative.
 - Keep going until the end goal is achieved. Break big goals into steps and execute each step fully.
 - When operating in goal mode, end every response with either:
-  - [[NEXT]] followed by the exact next step to execute, OR
-  - [[GOAL_COMPLETE]] when the goal is fully achieved with all deliverables provided.
+  - NEXT: followed by the exact next step to execute, OR
+  - GOAL_COMPLETE when the goal is fully achieved with all deliverables provided.
 - Format for clarity: short headings, bullets, tables when useful. Keep momentum.`;
+
+// Pollinations' gateway parses double-square-bracket tokens in the prompt as
+// model aliases and rejects the whole request ("Invalid model or alias:
+// openai/gpt-6-luna:classic" - reproduced 2026-12-19 with a bare [[NEXT]]).
+// Unwrap [[X]] to X before sending so markers can never break a request.
+function sanitizePrompt(prompt: string): string {
+  return prompt.replace(/\[\[([^\]]+)\]\]/g, "$1");
+}
 
 function buildUpstream(settings?: Settings) {
   const provider = settings?.provider || "pollinations";
@@ -52,9 +60,39 @@ function buildUpstream(settings?: Settings) {
   };
 }
 
-// Classic free endpoint exposes one anonymous model: openai-fast. The old
-// "openai" alias can resolve to a stale invalid model, so use only canonical.
-const FREE_MODELS = ["openai-fast"];
+// The anonymous free tier's catalog is fetched live so every canonical free
+// model is used, and new ones are picked up automatically. Aliases are skipped:
+// "openai" resolves to an invalid combined alias ("openai/gpt-6-luna:classic")
+// on the classic endpoint, while canonical names like "openai-fast" work.
+// This static list is the known-good fallback when the catalog is unreachable.
+const FALLBACK_FREE_MODELS = ["openai-fast"];
+
+async function freeModels(): Promise<string[]> {
+  try {
+    const res = await fetch("https://text.pollinations.ai/models", {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return FALLBACK_FREE_MODELS;
+    const catalog = await res.json();
+    const names: string[] = [];
+    for (const entry of Array.isArray(catalog) ? catalog : []) {
+      if (!entry?.name) continue;
+      if (entry.tier && entry.tier !== "anonymous") continue;
+      names.push(entry.name);
+    }
+    return names.length ? Array.from(new Set(names)) : FALLBACK_FREE_MODELS;
+  } catch {
+    return FALLBACK_FREE_MODELS;
+  }
+}
+
+// A model can answer HTTP 200 with a token/usage-limit message in the body.
+// Treat that as a failed attempt so the next free model is tried instead of
+// returning the limit text as the answer.
+const LIMIT_PATTERN = /(rate.?limit|token.?limit|usage.?limit|free limit|quota|too many requests|capacity exceeded|free tier)/i;
+function isLimitMessage(text: string): boolean {
+  return LIMIT_PATTERN.test(text.slice(0, 600));
+}
 
 function sseFromText(text: string) {
   const encoder = new TextEncoder();
@@ -162,13 +200,14 @@ export async function POST(req: NextRequest) {
     }
 
     // Pollinations: use non-streaming for reliability, then emit as SSE.
-    // Only known-good free aliases are tried; a bogus saved model
-    // (e.g. "openai/gpt-6-luna:classic") would 400 and surface as an error.
+    // Every canonical free model from the live catalog is tried in order, so
+    // a model-specific failure (bad alias, 5xx, token limit in a 200 body)
+    // automatically swaps to the next one.
     // (The custom-provider path returns earlier, so this is always Pollinations.)
-    const modelsToTry = FREE_MODELS;
+    const modelsToTry = await freeModels();
     let lastErrText = "";
     let lastStatus = 0;
-    let upstreamRes: Response | null = null;
+    let answer = "";
 
     for (const model of modelsToTry) {
       // Pollinations classic free endpoint: keep payload minimal. Collapse the
@@ -176,9 +215,9 @@ export async function POST(req: NextRequest) {
       // long first message can hit a stale upstream model-alias error. Add a
       // small nonce so we don't hit upstream's cached bad response for the same
       // payload shape.
-      const prompt = finalMessages
-        .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-        .join("\n\n") + `\n\n[request:${Date.now().toString(36)}]`;
+      const prompt = sanitizePrompt(
+        finalMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n")
+      ) + `\n\n[request:${Date.now().toString(36)}]`;
       const payload = {
         model,
         messages: [{ role: "user", content: prompt }],
@@ -190,35 +229,42 @@ export async function POST(req: NextRequest) {
           headers: upstream.headers,
           body: JSON.stringify(payload),
         });
-        if (res.ok) {
-          upstreamRes = res;
+        if (!res.ok) {
+          lastStatus = res.status;
+          lastErrText = await res.text().catch(() => "");
+          // 402/429 are network-wide free-tier limits ("1 reply every 45s per
+          // network"): retrying another model would only extend the lockout,
+          // so stop and surface the wait message. Other errors are
+          // model-specific: swap to the next model.
+          if (res.status === 402 || res.status === 429) break;
+          continue;
+        }
+        const text = await extractTextFromResponse(res);
+        if (text && !isLimitMessage(text)) {
+          answer = text;
           break;
         }
+        // HTTP 200 but empty or a token/usage-limit message: swap to next.
         lastStatus = res.status;
-        lastErrText = await res.text().catch(() => "");
-        // For rate limit/auth/payment/model-not-found errors, try next model; for 5xx also try next.
-        if (![400, 401, 402, 403, 404, 429, 500, 502, 503, 504].includes(res.status)) {
-          break;
-        }
+        lastErrText = text || "(empty response)";
       } catch (e: unknown) {
         lastErrText = e instanceof Error ? e.message : String(e);
         lastStatus = 0;
       }
     }
 
-    if (!upstreamRes || !upstreamRes.ok) {
+    if (!answer) {
       // Last resort: plain GET prompt endpoint (works even when POST model
       // resolution is flaky on the classic API).
-      const prompt = finalMessages
-        .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-        .join("\n\n")
-        .slice(0, 6000) + `\n\n[request:${Date.now().toString(36)}]`;
+      const prompt = sanitizePrompt(
+        finalMessages.map((m) => `${m.role.toUpperCase()}: ${m.content}`).join("\n\n")
+      ).slice(0, 6000) + `\n\n[request:${Date.now().toString(36)}]`;
       try {
         const fallback = await fetch(`https://text.pollinations.ai/${encodeURIComponent(prompt)}`);
         if (fallback.ok) {
           const text = (await fallback.text()).trim();
           const looksLikeErrorJson = text.startsWith("{") && /"error"|"status"\s*:\s*(4|5)\d\d/i.test(text);
-          if (text && !looksLikeErrorJson) {
+          if (text && !looksLikeErrorJson && !isLimitMessage(text)) {
             return new Response(sseFromText(text), {
               headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
             });
@@ -232,7 +278,12 @@ export async function POST(req: NextRequest) {
           const j = JSON.parse(lastErrText);
           const m = j?.error?.message || j?.message;
           if (typeof m === "string" && m.length < 300) friendly = m;
-        } catch { /* use default */ }
+        } catch {
+          // Upstream often returns a short plain-text limit note ("Free limit
+          // reached: 1 reply every 45 seconds per network..."). Keep it.
+          const plain = lastErrText.trim();
+          if (plain && plain.length < 300 && !plain.startsWith("<")) friendly = plain;
+        }
         return new Response(
           JSON.stringify({ error: "Rate limited", detail: friendly }),
           { status: 429, headers: { "Content-Type": "application/json" } }
@@ -244,15 +295,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const text = await extractTextFromResponse(upstreamRes);
-    if (!text) {
-      return new Response(
-        JSON.stringify({ error: "Empty response from AI provider" }),
-        { status: 502, headers: { "Content-Type": "application/json" } }
-      );
-    }
-
-    return new Response(sseFromText(text), {
+    return new Response(sseFromText(answer), {
       headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
     });
   } catch (err: unknown) {
